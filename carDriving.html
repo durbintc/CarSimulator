@@ -1,0 +1,172 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>Transformation</title>
+
+    <!-- Vertex Shader: Processes each vertex position and attributes -->
+    <script id="vertex-shader" type="x-shader/x-vertex">#version 300 es
+precision mediump float;
+precision lowp int;
+
+// Input vertex attributes from JavaScript
+in vec4 vPosition;              // Vertex position
+in vec4 vAmbientDiffuseColor;   // Material color (ambient + diffuse)
+in vec4 vNormal;                // Surface normal vector
+in vec4 vSpecularColor;         // Specular highlight color
+in float vSpecularExponent;     // Shininess factor
+
+// Output to fragment shader
+out vec4 color;
+out vec4 position;
+out vec4 ambientDiffuseColor;
+out vec4 normal;
+out vec4 specularColor;
+out float specularExponent;
+
+// Transformation matrices
+uniform mat4 model_view;        // Camera/view transformation
+uniform mat4 projection;        // Perspective projection
+
+// Lighting uniforms (declared but lighting calculation happens in fragment shader)
+uniform vec4 light_position;
+uniform vec4 light_color;
+uniform vec4 ambient_light;
+
+// Spotlight/flashlight arrays (4 lights: 2 headlights + 2 emergency lights)
+uniform vec4 beam_position[4];
+uniform vec4 beam_direction[4];
+uniform vec4 beam_color[4];
+uniform float beam_cutoff;      // Cone angle cutoff (cosine)
+uniform float beam_exponent;    // Spotlight falloff
+
+void main()
+{
+    // Placeholder to satisfy shader compiler requirements
+    gl_Position = vec4(0, 0, 0, 1);
+
+    // Pass vertex attributes to fragment shader for per-fragment lighting
+    position = vPosition;
+    ambientDiffuseColor = vAmbientDiffuseColor;
+    normal = vNormal;
+    specularColor = vSpecularColor;
+    specularExponent = vSpecularExponent;
+
+    // Transform vertex to clip space for rendering
+    gl_Position = projection * model_view * vPosition;
+}
+    </script>
+
+    <!-- Fragment Shader: Calculates lighting and color for each pixel -->
+    <script id="fragment-shader" type="x-shader/x-fragment">#version 300 es
+precision mediump float;
+precision lowp int;
+
+// Inputs from vertex shader
+in vec4 color;
+in vec4 position;
+in vec4 ambientDiffuseColor;
+in vec4 normal;
+in vec4 specularColor;
+in float specularExponent;
+
+// Same uniforms as vertex shader (needed for lighting calculations)
+uniform mat4 model_view;
+uniform mat4 projection;
+uniform vec4 light_position;
+uniform vec4 light_color;
+uniform vec4 ambient_light;
+
+uniform vec4 beam_position[4];
+uniform vec4 beam_direction[4];
+uniform vec4 beam_color[4];
+uniform float beam_cutoff;
+uniform float beam_exponent;
+
+// Output color for this fragment/pixel
+out vec4 fColor;
+
+void main()
+{
+    // Initialize lighting components
+    vec4 amb = vec4(0,0,0,1);   // Ambient light
+    vec4 diff = vec4(0,0,0,1);  // Diffuse light
+    vec4 spec = vec4(0,0,0,1);  // Specular light
+
+    // Transform position and normal to eye/camera space
+    vec4 veyepos = model_view * position;
+    vec3 L = normalize(light_position.xyz - veyepos.xyz);  // Light direction
+    vec3 V = normalize(-veyepos.xyz);                      // View direction
+    vec3 N = normalize((model_view * normal).xyz);         // Surface normal
+    vec3 R = reflect(-L, N);  // Reflection vector for specular highlights
+
+    // Calculate main light contributions using Phong reflection model
+    amb = ambientDiffuseColor * ambient_light;                              // Ambient
+    diff = max(dot(L, N), 0.0) * ambientDiffuseColor * light_color;        // Diffuse
+    spec = pow(max(dot(R, V), 0.0), specularExponent) * specularColor * light_color;  // Specular
+
+    // Remove specular highlight if light is behind surface
+    if (dot(L, N) < 0.0){
+        spec = vec4(0,0,0,1);
+    }
+
+    // Process spotlight effects (headlights and emergency lights)
+    for (int i = 0; i < 4; i++) {
+        vec3 F = beam_position[i].xyz;  // Flashlight position in eye space
+        vec3 S = veyepos.xyz;           // Surface position in eye space
+        vec3 lightDirection = normalize(beam_direction[i].xyz);
+
+        // Check if fragment is within spotlight cone
+        if (dot(lightDirection, normalize(S - F)) >= beam_cutoff) {
+            vec3 headL = normalize(S - F);  // Direction from light to surface
+            vec4 headDiff = ambientDiffuseColor * beam_color[i];
+
+            // Calculate specular for spotlight
+            vec3 headR = reflect(-headL, N);
+            vec4 headSpec = pow(max(dot(headR, V), 0.0), beam_exponent) * specularColor * beam_color[i];
+
+            // Remove specular if light is behind surface
+            if (dot(headL, N) < 0.0){
+                headSpec = vec4(0,0,0,1);
+            }
+
+            // Add spotlight contribution
+            diff += headDiff;
+            spec += headSpec;
+        }
+    }
+
+    // Combine all lighting components for final color
+    fColor = amb + diff + spec;
+}
+    </script>
+
+    <!-- Import main JavaScript code (ES6 module) -->
+    <script type="module" src="carDriving.js "></script>
+</head>
+<body>
+<div>Practicing transformation matrices</div>
+<!-- WebGL rendering canvas -->
+<canvas id="gl-canvas" width="512" height="512">
+    Sorry; your web browser doesn't support HTML5's canvas element.
+</canvas>
+<div>
+    <h3>Controls</h3>
+    <ul>
+        <li><b>Arrow Up / Down</b>: Move forward / backward</li>
+        <li><b>Arrow Left / Right</b>: Steer left / right</li>
+        <li><b>Space</b>: Stop</li>
+        <li><b>Q / W</b>: Zoom in / out (Camera 1)</li>
+        <li><b>A / S</b>: Dolly closer / farther (Camera 1)</li>
+        <li><b>1 / 2 / 3</b>: Switch camera modes (Free / POV / Chase)</li>
+        <li><b>F</b>: Toggle car tracking (Camera 1)</li>
+        <li><b>R</b>: Reset camera</li>
+        <li><b>Z / X</b>: Rotate head left / right (POV)</li>
+        <li><b>0</b>: Toggle overhead light</li>
+        <li><b>9</b>: Toggle headlights</li>
+        <li><b>8</b>: Toggle emergency lights</li>
+    </ul>
+</div>
+
+</body>
+</html>
